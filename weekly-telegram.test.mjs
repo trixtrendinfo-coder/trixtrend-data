@@ -42,7 +42,7 @@ function fixture(publish = true) {
       calls.send++;
       assert.equal(chatId, '@TrixTrendAlgoMonitor');
       assert.match(caption, /Weekly return \+2\.60%\nClosed trades 10/);
-      assert.match(caption, /finished the week with a net gain\. Several market volatility indicators rose/);
+      assert.match(caption, /had a very good week, finishing with a strong net gain\. Several market volatility indicators rose/);
       assert.equal(files.get(stateFile).value.status, 'pending');
       return { messageId: 87 };
     }
@@ -73,9 +73,13 @@ test('preview generates the exact card and caption without claiming a week or se
 
 test('every caption comments on the result when market context is unavailable', async () => {
   const scenarios = [
-    [-2.5, 10, /finished the week with a net loss/],
-    [-0.001, 10, /finished the week broadly flat/],
-    [0, 0, /No trades closed this week/]
+    [1.51, 10, 'The strategy had a very good week, finishing with a strong net gain.'],
+    [1.504, 10, 'The strategy finished the week with a net gain.'],
+    [1.5, 10, 'The strategy finished the week with a net gain.'],
+    [1.08, 8, 'The strategy finished the week with a net gain.'],
+    [-2.5, 10, 'It was a difficult week for the strategy, which finished with a net loss.'],
+    [-0.001, 10, 'The strategy finished the week broadly flat.'],
+    [0, 0, 'No trades closed this week.']
   ];
   for (const [performancePercent, closedTrades, expectedComment] of scenarios) {
     const { options } = fixture(false);
@@ -84,8 +88,7 @@ test('every caption comments on the result when market context is unavailable', 
       async render() { return Buffer.from('test photo'); },
       async marketContextFor() { return null; }
     });
-    assert.match(result.caption, expectedComment);
-    assert.doesNotMatch(result.caption, /volatility/);
+    assert.equal(result.caption.split('\n\n')[2], expectedComment);
   }
 });
 

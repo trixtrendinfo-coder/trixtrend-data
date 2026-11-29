@@ -70,10 +70,16 @@ function weeklyComment(performance, closedTrades, marketContext) {
   if (!closedTrades) {
     return ['No trades closed this week.', marketContext].filter(Boolean).join(' ');
   }
-  const outcome = {
-    '+': 'The strategy finished the week with a net gain.',
-    '-': 'The strategy finished the week with a net loss.'
-  }[performance[0]] ?? 'The strategy finished the week broadly flat.';
+
+  const displayedReturn = Number.parseFloat(performance);
+  let outcome = 'The strategy finished the week broadly flat.';
+  if (displayedReturn > 1.5) {
+    outcome = 'The strategy had a very good week, finishing with a strong net gain.';
+  } else if (displayedReturn > 0) {
+    outcome = 'The strategy finished the week with a net gain.';
+  } else if (displayedReturn < 0) {
+    outcome = 'It was a difficult week for the strategy, which finished with a net loss.';
+  }
   return [outcome, marketContext].filter(Boolean).join(' ');
 }
 
