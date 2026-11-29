@@ -29,7 +29,9 @@ function fixture(publish = true) {
       calls.collect++;
       assert.equal(options.publish, false);
       assert.deepEqual(options.reportWeek, week);
-      return { weeklyReport: { ...week, performancePercent: 2.60310224, closedTrades: 10 } };
+      return { weeklyReport: { ...week, performancePercent: 2.60310224, closedTrades: 10,
+        commentary: { wins: 7, losses: 3, midweekReturnPercent: -0.6,
+          worstReturnPercent: -0.9, bestReturnPercent: 2.60310224 } } };
     },
     async render({ period, performance, closedTrades }) {
       calls.render++;
@@ -42,7 +44,8 @@ function fixture(publish = true) {
       calls.send++;
       assert.equal(chatId, '@TrixTrendAlgoMonitor');
       assert.match(caption, /Weekly return \+2\.60%\nClosed trades 10/);
-      assert.match(caption, /had a very good week, finishing with a strong net gain\. Several market volatility indicators rose/);
+      assert.match(caption, /a very good week for the strategy, which recovered from -0\.60% at midweek to finish at \+2\.60%/);
+      assert.match(caption, /7 finished in profit and 3 at a loss\. Several market volatility indicators rose/);
       assert.equal(files.get(stateFile).value.status, 'pending');
       return { messageId: 87 };
     }
@@ -66,6 +69,7 @@ test('preview generates the exact card and caption without claiming a week or se
   const f = fixture(false);
   const result = await runWeeklyReport(f.options);
   assert.equal(result.status, 'preview');
+  assert.deepEqual(result.weeklyReport, { ...week, performancePercent: 2.60310224, closedTrades: 10 });
   assert.match(result.caption, /https:\/\/www\.trixtrend\.com\/quant-gold/);
   assert.equal(f.files.size, 0);
   assert.deepEqual(f.calls, { collect: 1, render: 1, send: 0 });
@@ -73,11 +77,11 @@ test('preview generates the exact card and caption without claiming a week or se
 
 test('every caption comments on the result when market context is unavailable', async () => {
   const scenarios = [
-    [1.51, 10, 'The strategy had a very good week, finishing with a strong net gain.'],
-    [1.504, 10, 'The strategy finished the week with a net gain.'],
-    [1.5, 10, 'The strategy finished the week with a net gain.'],
-    [1.08, 8, 'The strategy finished the week with a net gain.'],
-    [-2.5, 10, 'It was a difficult week for the strategy, which finished with a net loss.'],
+    [1.51, 10, 'It was a very good week for the strategy, which finished the week at +1.51%.'],
+    [1.504, 10, 'The strategy finished the week at +1.50%.'],
+    [1.5, 10, 'The strategy finished the week at +1.50%.'],
+    [1.08, 8, 'The strategy finished the week at +1.08%.'],
+    [-2.5, 10, 'It was a difficult week for the strategy, which finished the week at -2.50%.'],
     [-0.001, 10, 'The strategy finished the week broadly flat.'],
     [0, 0, 'No trades closed this week.']
   ];
@@ -85,6 +89,28 @@ test('every caption comments on the result when market context is unavailable', 
     const { options } = fixture(false);
     const result = await runWeeklyReport({ ...options,
       async collectReport() { return { weeklyReport: { ...week, performancePercent, closedTrades } }; },
+      async render() { return Buffer.from('test photo'); },
+      async marketContextFor() { return null; }
+    });
+    assert.equal(result.caption.split('\n\n')[2], expectedComment);
+  }
+});
+
+test('captions distinguish weekly paths even when return and trade count match', async () => {
+  const scenarios = [
+    [1.08, { wins: 4, losses: 4, midweekReturnPercent: -0.56, worstReturnPercent: -1.64, bestReturnPercent: 1.89 },
+      'The strategy recovered from -0.56% at midweek to finish at +1.08%. Of the trades closed, 4 finished in profit and 4 at a loss.'],
+    [1.08, { wins: 5, losses: 2, midweekReturnPercent: 0.76, worstReturnPercent: 0, bestReturnPercent: 1.74 },
+      'The strategy finished at +1.08% after reaching +1.74% earlier in the week. Of the trades closed, 5 finished in profit and 2 at a loss.'],
+    [-0.72, { wins: 4, losses: 4, midweekReturnPercent: 0.32, worstReturnPercent: -0.86, bestReturnPercent: 0.57 },
+      'It was a difficult week for the strategy, which gave back its midweek gain of +0.32% and finished at -0.72%. Of the trades closed, 4 finished in profit and 4 at a loss.'],
+    [-0.72, { wins: 2, losses: 6, midweekReturnPercent: -1.23, worstReturnPercent: -1.54, bestReturnPercent: 0 },
+      'It was a difficult week for the strategy, which recovered from an intraweek low of -1.54% to finish at -0.72%. Of the trades closed, 2 finished in profit and 6 at a loss.']
+  ];
+  for (const [performancePercent, commentary, expectedComment] of scenarios) {
+    const { options } = fixture(false);
+    const result = await runWeeklyReport({ ...options,
+      async collectReport() { return { weeklyReport: { ...week, performancePercent, closedTrades: 8, commentary } }; },
       async render() { return Buffer.from('test photo'); },
       async marketContextFor() { return null; }
     });

@@ -66,21 +66,47 @@ function deliveryStatus(entry, week) {
   return status;
 }
 
-function weeklyComment(performance, closedTrades, marketContext) {
+function formatReturn(percent) {
+  return displayPercent.format(percent / 100);
+}
+
+function weekMovement(performance, { midweekReturnPercent, worstReturnPercent, bestReturnPercent }) {
+  const displayedReturn = Number.parseFloat(performance);
+  const midweek = formatReturn(midweekReturnPercent);
+  const low = formatReturn(worstReturnPercent);
+  const high = formatReturn(bestReturnPercent);
+
+  if (displayedReturn > 0 && Number.parseFloat(midweek) < 0) {
+    return `recovered from ${midweek} at midweek to finish at ${performance}`;
+  }
+  if (displayedReturn < 0 && Number.parseFloat(midweek) > 0) {
+    return `gave back its midweek gain of ${midweek} and finished at ${performance}`;
+  }
+  if (Number.parseFloat(low) < Math.min(0, displayedReturn) - 0.25) {
+    return `recovered from an intraweek low of ${low} to finish at ${performance}`;
+  }
+  if (Number.parseFloat(high) > Math.max(0, displayedReturn) + 0.25) {
+    return `finished at ${performance} after reaching ${high} earlier in the week`;
+  }
+  return '';
+}
+
+function weeklyComment(performance, closedTrades, commentary, marketContext) {
   if (!closedTrades) {
     return ['No trades closed this week.', marketContext].filter(Boolean).join(' ');
   }
 
   const displayedReturn = Number.parseFloat(performance);
-  let outcome = 'The strategy finished the week broadly flat.';
+  let lead = 'The strategy';
   if (displayedReturn > 1.5) {
-    outcome = 'The strategy had a very good week, finishing with a strong net gain.';
-  } else if (displayedReturn > 0) {
-    outcome = 'The strategy finished the week with a net gain.';
+    lead = 'It was a very good week for the strategy, which';
   } else if (displayedReturn < 0) {
-    outcome = 'It was a difficult week for the strategy, which finished with a net loss.';
+    lead = 'It was a difficult week for the strategy, which';
   }
-  return [outcome, marketContext].filter(Boolean).join(' ');
+  const movement = commentary ? weekMovement(performance, commentary) : '';
+  const closingResult = displayedReturn === 0 ? 'finished the week broadly flat' : `finished the week at ${performance}`;
+  const outcomes = commentary ? `Of the trades closed, ${commentary.wins} finished in profit and ${commentary.losses} at a loss.` : '';
+  return [`${lead} ${movement || closingResult}.`, outcomes, marketContext].filter(Boolean).join(' ');
 }
 
 export async function runWeeklyReport({ week, baseline, store, connection, publish = false,
@@ -94,13 +120,13 @@ export async function runWeeklyReport({ week, baseline, store, connection, publi
   if (status === 'pending') throw new Error('Telegram delivery is pending. Check the channel before resolving the saved status.');
 
   const { weeklyReport } = await collectReport({ ...connection, baseline, store, reportWeek: week, publish: false });
-  const { from, through, performancePercent, closedTrades } = weeklyReport ?? {};
+  const { from, through, performancePercent, closedTrades, commentary } = weeklyReport ?? {};
   if (from !== week.from || through !== week.through || !Number.isFinite(performancePercent) ||
       !Number.isSafeInteger(closedTrades) || closedTrades < 0) {
     throw new Error('The collector did not verify results for the requested week.');
   }
   const period = displayDate.formatRange(Date.parse(from + 'T00:00:00Z'), Date.parse(through + 'T00:00:00Z'));
-  const performance = displayPercent.format(performancePercent / 100);
+  const performance = formatReturn(performancePercent);
   const [photo, marketContext] = await Promise.all([
     render({ period, performance, closedTrades, output }),
     marketContextFor(week)
@@ -108,10 +134,11 @@ export async function runWeeklyReport({ week, baseline, store, connection, publi
   const caption = [
     'Quant Gold | Weekly results', period, '',
     `Weekly return ${performance}`, `Closed trades ${closedTrades}`, '',
-    weeklyComment(performance, closedTrades, marketContext), '',
+    weeklyComment(performance, closedTrades, commentary, marketContext), '',
     'Past performance does not guarantee future results.', 'https://www.trixtrend.com/quant-gold'
   ].join('\n');
-  if (!publish) return { status: 'preview', weeklyReport, caption };
+  const verifiedResult = { from, through, performancePercent, closedTrades };
+  if (!publish) return { status: 'preview', weeklyReport: verifiedResult, caption };
 
   const reportDates = { from, through };
   const pendingSha = await store.writeChecked(stateFile, { ...reportDates, status: 'pending' }, message, prior?.sha);
@@ -128,7 +155,7 @@ export async function runWeeklyReport({ week, baseline, store, connection, publi
   const { messageId } = delivery ?? {};
   if (!Number.isSafeInteger(messageId) || messageId <= 0) throw new Error('Telegram did not confirm the message ID.');
   await store.writeChecked(stateFile, { ...reportDates, status: 'sent', messageId }, message, pendingSha);
-  return { status: 'sent', messageId, weeklyReport, caption };
+  return { status: 'sent', messageId, weeklyReport: verifiedResult, caption };
 }
 
 async function main(env) {

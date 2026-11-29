@@ -1,4 +1,6 @@
 // Account-wide closed-trade returns. This is not mark-to-market equity or exact TWR.
+const DAY = 86_400_000;
+
 export function money(value, digits = 2) {
   const n = Number(value);
   if (!Number.isSafeInteger(n) || !Number.isInteger(digits) || digits < 0 || digits > 8) {
@@ -45,23 +47,45 @@ function summarizeClosings(reportWeek, events, offset, historyStart, asOf) {
   const { from, through } = reportWeek ?? {};
   const first = statementDayStart(from, offset);
   const last = statementDayStart(through, offset);
-  const end = last + 86400000;
+  const end = last + DAY;
   if (last < first || first < historyStart || end > asOf) {
     throw new Error('Report period is outside the verified history');
   }
+  const weekday = new Date(first + offset * 60000).getUTCDay();
+  const daysSinceMonday = (weekday + 6) % 7;
+  const thursdayStart = first + (3 - daysSinceMonday) * DAY;
+
   let factor = 1;
   let closedTrades = 0;
+  let wins = 0;
+  let losses = 0;
+  let midweekFactor = 1;
+  let worstFactor = 1;
+  let bestFactor = 1;
   for (const event of events) {
     if (event.isClosing && event.timestamp >= first && event.timestamp < end) {
       factor *= event.factor;
       closedTrades++;
+      if (event.factor > 1) wins++;
+      if (event.factor < 1) losses++;
+      if (event.timestamp < thursdayStart) midweekFactor = factor;
+      worstFactor = Math.min(worstFactor, factor);
+      bestFactor = Math.max(bestFactor, factor);
     }
   }
   const performancePercent = (factor - 1) * 100;
-  if (!Number.isFinite(performancePercent) || !(factor > 0)) {
+  const bestReturnPercent = (bestFactor - 1) * 100;
+  if (!Number.isFinite(performancePercent) || !Number.isFinite(bestReturnPercent) || !(factor > 0)) {
     throw new Error('Invalid report return');
   }
-  return { from, through, performancePercent, closedTrades };
+  const commentary = {
+    wins,
+    losses,
+    midweekReturnPercent: (midweekFactor - 1) * 100,
+    worstReturnPercent: (worstFactor - 1) * 100,
+    bestReturnPercent
+  };
+  return { from, through, performancePercent, closedTrades, commentary };
 }
 
 export function buildHistory({ baseline, deals, cashFlows, moneyDigits = 2, asOf, reportWeek }) {
