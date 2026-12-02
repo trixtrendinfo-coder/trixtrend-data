@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "through": "2026-12-02",
-  "updatedAt": "2026-12-02T13:38:53.188Z",
+  "updatedAt": "2026-12-02T15:58:51.735Z",
   "mode": "automatic",
   "returnType": "cash-flow-adjusted-closed-trade-return",
   "maxDrawdown": {
@@ -1441,6 +1441,10 @@
     {
       "date": "2026-12-02T07:25:26.288",
       "index": 137.8991331
+    },
+    {
+      "date": "2026-12-02T16:35:29.665",
+      "index": 137.41889816
     }
   ]
 }
