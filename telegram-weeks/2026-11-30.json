@@ -1,5 +1,6 @@
 {
   "from": "2026-11-30",
   "through": "2026-12-05",
-  "status": "pending"
+  "status": "sent",
+  "messageId": 85
 }
