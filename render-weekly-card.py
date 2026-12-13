@@ -1,101 +1,115 @@
 """Render the Quant Gold weekly results as a Telegram-ready PNG."""
 
 import argparse
-from decimal import Decimal
-from math import exp
 from pathlib import Path
 import re
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 
-WIDTH, HEIGHT = 1080, 720
-GOLD = "#F4CD78"
-WHITE = "#F3F6F5"
-MUTED = "#B4C4C8"
+WIDTH, HEIGHT = 1080, 1350
+GUTTER = 70
+GOLD = "#76501F"
+WHITE = "#FFFFFF"
+PAPER = "#EFEFEF"
+TITLE = "#1B150E"
+INK = "#1F2428"
+MUTED = "#4B5358"
+DIVIDER = "#D3D7D8"
+PANEL = (GUTTER, 371, WIDTH - GUTTER, 826)
 
 FONT_PAIRS = (
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
     ("/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"),
     ("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
 )
+MONO_FONTS = (
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", 0),
+    ("/usr/share/fonts/truetype/liberation2/LiberationMono-Bold.ttf", 0),
+    ("/System/Library/Fonts/Menlo.ttc", 1),
+    ("/System/Library/Fonts/Supplemental/Courier New Bold.ttf", 0),
+)
 
 
 def select_fonts():
+    mono = next(((font, index) for font, index in MONO_FONTS if Path(font).is_file()), None)
     for regular, bold in FONT_PAIRS:
         if Path(regular).is_file() and Path(bold).is_file():
-            return regular, bold
+            return regular, bold, mono or (bold, 0)
     raise RuntimeError("Install DejaVu Sans or Liberation Sans to render the card.")
 
 
 def background():
-    width, height = WIDTH // 6, HEIGHT // 6
+    gradient_height = 558
+    width, height = 108, 56
+    gold_left = (148, 109, 66)
+    gold_right = (132, 84, 32)
+    fade_to = (248, 248, 248)
     pixels = []
     for y in range(height):
+        fade = y / (height - 1)
         for x in range(width):
-            u, v = x / width, y / height
-            teal = exp(-(((u - 0.80) / 0.43) ** 2 + ((v - 0.02) / 0.59) ** 2))
-            warm = exp(-(((u - 0.13) / 0.54) ** 2 + ((v - 1.13) / 0.40) ** 2))
-            pixels.append((round(8 + 8 * teal + 17 * warm), round(15 + 34 * teal + 11 * warm), round(23 + 34 * teal + 4 * warm)))
+            across = x / (width - 1)
+            color = (
+                round((left + (right - left) * across) * (1 - fade) + neutral * fade)
+                for left, right, neutral in zip(gold_left, gold_right, fade_to)
+            )
+            pixels.append(tuple(color))
 
-    image = Image.new("RGB", (width, height))
-    image.putdata(pixels)
-    return image.resize((WIDTH, HEIGHT), Image.Resampling.BICUBIC)
-
-
-def tracked_label(draw, xy, label, font, fill):
-    x, y = xy
-    for letter in label:
-        draw.text((x, y), letter, font=font, fill=fill, anchor="ls")
-        x += font.getlength(letter) + 2.8
+    gradient = Image.new("RGB", (width, height))
+    gradient.putdata(pixels)
+    image = Image.new("RGB", (WIDTH, HEIGHT), PAPER)
+    image.paste(gradient.resize((WIDTH, gradient_height), Image.Resampling.BICUBIC), (0, 0))
+    return image
 
 
-def fit_text(draw, xy, text, font_path, size, max_width, fill):
-    font = ImageFont.truetype(font_path, size)
+def fit_text(draw, xy, text, font_path, size, max_width, fill, anchor="ls", font_index=0):
+    font = ImageFont.truetype(font_path, size, index=font_index)
     while font.getlength(text) > max_width and size > 1:
         size -= 1
-        font = ImageFont.truetype(font_path, size)
-    draw.text(xy, text, font=font, fill=fill, anchor="ls")
+        font = ImageFont.truetype(font_path, size, index=font_index)
+    draw.text(xy, text, font=font, fill=fill, anchor=anchor)
 
 
 def render(period, performance, trades, output, sample=False):
-    plain, bold = select_fonts()
-    label_font = ImageFont.truetype(bold, 21)
-
+    plain, bold, (mono, mono_index) = select_fonts()
+    right = WIDTH - GUTTER
+    content_left, content_right = GUTTER + 46, right - 46
+    label_font = ImageFont.truetype(mono, 28, index=mono_index)
+    small_label = ImageFont.truetype(mono, 25, index=mono_index)
     image = background()
+
+    shadow = Image.new("L", image.size)
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        (PANEL[0], PANEL[1] + 20, PANEL[2], PANEL[3] + 20), radius=20, fill=39
+    )
+    image.paste(INK, (0, 0, WIDTH, HEIGHT), shadow.filter(ImageFilter.GaussianBlur(24)))
     draw = ImageDraw.Draw(image)
 
-    for offset in (0, 23, 46):
-        draw.arc((714 - offset, -226 - offset, 1247 + offset, 318 + offset), 60, 180, fill="#275057", width=1)
+    draw.text((GUTTER, 103), "Trix Trend", font=ImageFont.truetype(bold, 40), fill=WHITE, anchor="ls")
+    header = "SAMPLE / WEEKLY RESULTS" if sample else "WEEKLY RESULTS"
+    draw.text((right, 98), header, font=small_label, fill=WHITE, anchor="rs")
+    draw.text((GUTTER, 243), "Quant Gold", font=ImageFont.truetype(bold, 94), fill=TITLE, anchor="ls")
+    fit_text(draw, (GUTTER + 4, 316), period.strip().upper(), mono, 30, right - GUTTER - 4, INK,
+             font_index=mono_index)
 
-    draw.rounded_rectangle((63, 65, 99, 69), radius=2, fill=GOLD)
-    tracked_label(draw, (116, 75), "TRIX TREND", label_font, GOLD)
-    if sample:
-        draw.rounded_rectangle((878, 48, 1017, 88), radius=20, fill="#213438", outline="#436063", width=1)
-        draw.text((947, 68), "SAMPLE", font=label_font, fill=GOLD, anchor="mm")
+    draw.rounded_rectangle(PANEL, radius=18, fill=WHITE)
+    draw.text((content_left, 460), "WEEKLY RETURN", font=label_font, fill=MUTED, anchor="ls")
+    fit_text(draw, (content_left - 4, 629), performance.replace("-", "−", 1),
+             bold, 154, content_right - content_left, GOLD)
+    draw.line((content_left, 684, content_right, 684), fill=DIVIDER, width=2)
+    draw.text((content_left, 755), "Closed trades", font=ImageFont.truetype(plain, 36), fill=MUTED, anchor="ls")
+    fit_text(draw, (content_right, 756), f"{trades:,}", bold, 41, 410, INK, anchor="rs")
 
-    draw.text((62, 181), "Quant Gold", font=ImageFont.truetype(bold, 80), fill=WHITE, anchor="ls")
-    draw.text((65, 238), "Weekly results", font=ImageFont.truetype(plain, 32), fill=MUTED, anchor="ls")
-    period_font = ImageFont.truetype(plain, 28)
-    if period_font.getlength(period) > 610:
-        raise ValueError("The display period is too long for the card.")
-    draw.text((1016, 238), period, font=period_font, fill=WHITE, anchor="rs")
+    draw.text((GUTTER, 949), "RETURN BASIS", font=label_font, fill=GOLD, anchor="ls")
+    draw.text((GUTTER, 1013), "Closed trades, net of commissions and swap",
+              font=ImageFont.truetype(bold, 34), fill=INK, anchor="ls")
 
-    draw.rounded_rectangle((63, 285, 1017, 594), radius=29, fill="#121F27", outline="#375058", width=2)
-    draw.line((637, 336, 637, 535), fill="#375058", width=2)
-    tracked_label(draw, (106, 367), "WEEKLY RETURN", label_font, MUTED)
-    tracked_label(draw, (684, 367), "CLOSED TRADES", label_font, MUTED)
-
-    result = Decimal(performance[:-1])
-    result_color = GOLD if result > 0 else "#F2A6A1" if result < 0 else WHITE
-    display_result = performance.replace("-", "−", 1)
-    as_text = f"{trades:,}"
-    fit_text(draw, (101, 524), display_result, bold, 118, 495, result_color)
-    fit_text(draw, (678, 524), as_text, bold, 112, 296, WHITE)
-
-    footer_font = ImageFont.truetype(plain, 22)
-    draw.text((64, 661), "TRIXTREND.COM", font=ImageFont.truetype(bold, 22), fill=GOLD, anchor="ls")
-    draw.text((1017, 661), "Past performance does not guarantee future results.", font=footer_font, fill=MUTED, anchor="rs")
+    draw.line((GUTTER, 1189, right, 1189), fill=DIVIDER, width=2)
+    footer = "trixtrend.com" if sample else "Live account · trixtrend.com"
+    draw.text((GUTTER, 1246), footer, font=small_label, fill=MUTED, anchor="ls")
+    draw.text((GUTTER, 1285), "Past performance does not guarantee future results.",
+              font=ImageFont.truetype(plain, 22), fill=MUTED, anchor="ls")
 
     image.save(output, format="PNG", optimize=True)
 
